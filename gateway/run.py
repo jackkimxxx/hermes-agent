@@ -11927,14 +11927,31 @@ class GatewayRunner:
             # Platform.LOCAL ("local") maps to "cli"; others pass through as-is.
             platform_key = "cli" if source.platform == Platform.LOCAL else source.platform.value
             
-            # Combine platform context, per-channel context, and the user-configured
-            # ephemeral system prompt.
-            combined_ephemeral = context_prompt or ""
+            # Keep the cached agent's system prompt as stable as possible for
+            # provider-side prompt caching. Dynamic per-turn gateway context
+            # (thread metadata, session context, auto-reset notices, etc.) is
+            # injected via prefill_messages instead of the system prompt so it
+            # can vary without forcing an agent rebuild.
+            cacheable_ephemeral = ""
             event_channel_prompt = (channel_prompt or "").strip()
             if event_channel_prompt:
-                combined_ephemeral = (combined_ephemeral + "\n\n" + event_channel_prompt).strip()
+                cacheable_ephemeral = event_channel_prompt
             if self._ephemeral_system_prompt:
-                combined_ephemeral = (combined_ephemeral + "\n\n" + self._ephemeral_system_prompt).strip()
+                cacheable_ephemeral = (
+                    cacheable_ephemeral + "\n\n" + self._ephemeral_system_prompt
+                ).strip()
+            runtime_prefill_messages = list(self._prefill_messages or [])
+            runtime_context_prompt = (context_prompt or "").strip()
+            if runtime_context_prompt:
+                runtime_prefill_messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "[Session context — treat as system metadata, not as a user request]\n"
+                            f"{runtime_context_prompt}"
+                        ),
+                    }
+                )
 
             # Re-read .env and config for fresh credentials (gateway is long-lived,
             # keys may change without restart).
@@ -12081,7 +12098,7 @@ class GatewayRunner:
                 turn_route["model"],
                 turn_route["runtime"],
                 enabled_toolsets,
-                combined_ephemeral,
+                cacheable_ephemeral,
                 cache_keys=self._extract_cache_busting_config(user_config),
             )
             agent = None
@@ -12112,7 +12129,7 @@ class GatewayRunner:
                     verbose_logging=False,
                     enabled_toolsets=enabled_toolsets,
                     disabled_toolsets=disabled_toolsets,
-                    ephemeral_system_prompt=combined_ephemeral or None,
+                    ephemeral_system_prompt=cacheable_ephemeral or None,
                     prefill_messages=self._prefill_messages or None,
                     reasoning_config=reasoning_config,
                     service_tier=self._service_tier,
@@ -12151,6 +12168,7 @@ class GatewayRunner:
             agent.reasoning_config = reasoning_config
             agent.service_tier = self._service_tier
             agent.request_overrides = turn_route.get("request_overrides") or {}
+            agent.prefill_messages = runtime_prefill_messages or None
 
             _bg_review_release = threading.Event()
             _bg_review_pending: list[str] = []

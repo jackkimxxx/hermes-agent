@@ -18,10 +18,14 @@ from gateway.session import SessionSource
 class _CapturingAgent:
     last_init = None
     last_run = None
+    init_count = 0
 
     def __init__(self, *args, **kwargs):
+        type(self).init_count += 1
         type(self).last_init = dict(kwargs)
         self.tools = []
+        self.ephemeral_system_prompt = kwargs.get("ephemeral_system_prompt")
+        self.prefill_messages = kwargs.get("prefill_messages")
 
     def run_conversation(self, user_message, conversation_history=None, task_id=None, persist_user_message=None):
         type(self).last_run = {
@@ -29,6 +33,8 @@ class _CapturingAgent:
             "conversation_history": conversation_history,
             "task_id": task_id,
             "persist_user_message": persist_user_message,
+            "prefill_messages": getattr(self, "prefill_messages", None),
+            "ephemeral_system_prompt": getattr(self, "ephemeral_system_prompt", None),
         }
         return {
             "final_response": "ok",
